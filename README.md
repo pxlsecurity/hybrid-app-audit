@@ -127,6 +127,10 @@ read).
 | Careful Capacitor lab app, Android (release build, resources shrunk) | Capacitor 6.2, Gradle | no findings, two plugin notes |
 | Weak Cordova lab app, Android (debug build) | cordova-android 14.0.1 | 3 high, 5 medium, 5 low: every planted weakness found |
 
+It was also run on four open-source Capacitor apps from F-Droid (1 MB to 25 MB). Each scan took under a second and
+needed no changes to read the files; the findings were the expected kind (no Content-Security-Policy, backups
+allowed, source maps, sample values that look like secrets).
+
 The lab apps are in [`lab/`](lab): real Capacitor and Cordova projects with deliberately weak settings, and a careful
 twin that must come back clean. `lab/build.sh` builds them with the normal tool chains.
 

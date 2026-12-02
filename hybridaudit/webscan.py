@@ -161,7 +161,8 @@ class WebScan:
             if lower.endswith((".js", ".mjs", ".bundle", ".jsbundle", ".html")):
                 for found in _HTTP.finditer(text):
                     host = found.group(1).lower()
-                    if not _HTTP_NOISE.search(host):
+                    # "www." hosts in bundled code are nearly always links and XML namespaces, not servers called
+                    if not host.startswith("www.") and not _HTTP_NOISE.search(host):
                         self.http_hosts.setdefault(host, short)
 
     def _cordova_plugins(self, text):

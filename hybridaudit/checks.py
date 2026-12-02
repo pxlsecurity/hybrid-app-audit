@@ -281,6 +281,7 @@ def _android(app, report):
             for cert in section.iter("certificates"):
                 if cert.get("src") == "user":
                     report.add("HYB-07", name, "%s trusts user-installed certificates" % label)
+    links = {}
     for kind in ("activity", "activity-alias"):
         for component in application.iter(kind):
             for flt in component.iter("intent-filter"):
@@ -292,7 +293,10 @@ def _android(app, report):
                 hosts = sorted({d.get("android:host") for d in datas if d.get("android:host")})
                 for scheme in schemes:
                     target_ = "%s://%s" % (scheme, hosts[0] if hosts else "") + (" (+%d hosts)" % (len(hosts) - 1) if len(hosts) > 1 else "")
-                    report.add("INFO-01", where, "%s opens %s" % (target_, component.get("android:name", "?")))
+                    links.setdefault(target_, []).append(component.get("android:name", "?"))
+    for target_, components in links.items():      # icon aliases repeat the same links: one line per link
+        more = " (+%d more entry points)" % (len(components) - 1) if len(components) > 1 else ""
+        report.add("INFO-01", where, "%s opens %s%s" % (target_, components[0], more))
 
 
 def _ios(app, report):

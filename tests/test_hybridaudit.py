@@ -83,8 +83,10 @@ class CordovaAndroid(Temp):
         nsc = ('<network-security-config><base-config cleartextTrafficPermitted="true"><trust-anchors>'
                '<certificates src="user"/></trust-anchors></base-config><debug-overrides><trust-anchors>'
                '<certificates src="user"/></trust-anchors></debug-overrides></network-security-config>')
-        activity = ('<activity android:name=".Main"><intent-filter><action android:name="android.intent.action.VIEW"/>'
-                    '<data android:scheme="shop" android:host="open"/></intent-filter></activity>')
+        link = ('<intent-filter><action android:name="android.intent.action.VIEW"/>'
+                '<data android:scheme="shop" android:host="open"/></intent-filter>')
+        activity = ('<activity android:name=".Main">%s</activity><activity-alias android:name=".Winter">%s'
+                    '</activity-alias>' % (link, link))
         return build(self.tmp, "weak.apk", {
             "AndroidManifest.xml": MANIFEST % ('android:debuggable="true" android:usesCleartextTraffic="true"', activity),
             "res/xml/config.xml": config, "res/xml/nsc.xml": nsc,
@@ -94,7 +96,8 @@ class CordovaAndroid(Temp):
                                              '"cordova-plugin-device": "2.0.0"};',
             "assets/www/app.js": 'cordova.plugin.http.setServerTrustMode("nocheck");'
                                  'localStorage.setItem("access_token", t); var o = {clientSecret: "k9Zq41LmX07pRt52vB8n"};'
-                                 'var u = "http://old.remote.test/api"; var w = "http://www.w3.org/2000/svg";',
+                                 'var u = "http://old.remote.test/api"; var w = "http://www.w3.org/2000/svg";'
+                                 'var n = "http://www.vendor-namespace.test/schema";',
             "assets/www/app.js.map": '{"version":3,"sources":["a.ts"],"sourcesContent":["x"],"mappings":""}',
         })
 
@@ -109,9 +112,10 @@ class CordovaAndroid(Temp):
         self.assertEqual(len(found["HYB-07"]["items"]), 1)                 # debug-overrides are not counted
         self.assertTrue(any("9.1.0" in i for i in found["HYB-08"]["items"]))
         self.assertTrue(any("old.remote.test" in i for i in found["INFO-03"]["items"]))
-        self.assertFalse(any("w3.org" in i for i in found["INFO-03"]["items"]))
+        self.assertFalse(any("w3.org" in i or "vendor-namespace" in i for i in found["INFO-03"]["items"]))
         self.assertEqual(len(found["INFO-02"]["items"]), 1)                # the device plugin is not worth a note
-        self.assertTrue(any("shop://open" in i for i in found["INFO-01"]["items"]))
+        self.assertEqual(len(found["INFO-01"]["items"]), 1)                # the icon alias repeats the same link
+        self.assertIn("shop://open opens .Main (+1 more entry points)", found["INFO-01"]["items"][0])
 
     def test_secret_values_are_masked(self):
         _, _, _, found = run(self.weak())
