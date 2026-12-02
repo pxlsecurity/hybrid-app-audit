@@ -1,0 +1,10 @@
+{
+  "appId": "test.parceldesk.weak",
+  "appName": "Parcel Desk Weak",
+  "webDir": "web",
+  "loggingBehavior": "production",
+  "server": { "cleartext": true, "androidScheme": "http", "allowNavigation": ["*"] },
+  "android": { "allowMixedContent": true, "webContentsDebuggingEnabled": true },
+  "ios": { "webContentsDebuggingEnabled": true },
+  "plugins": { "CapacitorHttp": { "enabled": true } }
+}

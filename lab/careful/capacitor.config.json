@@ -1,0 +1,6 @@
+{
+  "appId": "test.parceldesk.careful",
+  "appName": "Parcel Desk Careful",
+  "webDir": "web",
+  "loggingBehavior": "none"
+}

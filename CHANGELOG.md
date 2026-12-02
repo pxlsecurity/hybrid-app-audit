@@ -1,0 +1,15 @@
+# Changelog
+
+## 1.0.0
+
+First release.
+
+- `scan`: reads an APK, an IPA, an unpacked app or a Cordova/Capacitor project folder and reports risky settings and
+  patterns: open navigation and network allowlists, a start page loaded from a server, WebView debugging, debuggable
+  and development builds, unencrypted traffic, trusted user certificates, `file://` pages, a missing or weak
+  Content-Security-Policy, remote scripts, switched-off certificate checking, values that look like secrets, source
+  maps, session values in WebView storage and backup settings. Lists deep links, notable plugins and hosts.
+- Reads compiled Android XML (manifest, `config.xml`, network security configuration) and binary property lists
+  itself; no Android or Apple tools are needed.
+- `--extract` copies the app's web code out of the package for other tools, for example spa-endpoint-map.
+- Writes HTML, Markdown and JSON. `--fail-on` gives an exit code for build pipelines.

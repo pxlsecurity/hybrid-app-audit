@@ -1,0 +1,235 @@
+"""Open an APK, an IPA or a folder and find the files that matter. Nothing is executed and nothing is written."""
+
+import io
+import json
+import os
+import plistlib
+import posixpath
+import re
+import zipfile
+
+from . import axml
+
+MAX_READ = 32 * 1024 * 1024          # largest single file read into memory
+MAX_FILES = 60000
+MAX_NESTED = 400 * 1024 * 1024
+SKIP_DIRS = {"node_modules", ".git", ".gradle", "build", "Pods", "DerivedData", "__pycache__"}
+
+
+class AppError(Exception):
+    pass
+
+
+class _Zip:
+    def __init__(self, source):
+        try:
+            self.zf = zipfile.ZipFile(source)
+        except (zipfile.BadZipFile, OSError) as error:
+            raise AppError("cannot open the archive: %s" % error)
+        self.sizes = {}
+        for info in self.zf.infolist()[:MAX_FILES]:
+            if not info.is_dir():
+                self.sizes[info.filename] = info.file_size
+
+    def read(self, name, limit=MAX_READ):
+        try:
+            with self.zf.open(name) as handle:
+                return handle.read(limit)
+        except (KeyError, zipfile.BadZipFile, OSError, RuntimeError, NotImplementedError, EOFError):
+            return b""
+
+
+class _Dir:
+    def __init__(self, root):
+        self.root, self.sizes = root, {}
+        for folder, dirs, files in os.walk(root, followlinks=False):
+            dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not os.path.islink(os.path.join(folder, d))]
+            for name in files:
+                full = os.path.join(folder, name)
+                if os.path.islink(full) or not os.path.isfile(full):
+                    continue
+                self.sizes[os.path.relpath(full, root).replace(os.sep, "/")] = os.path.getsize(full)
+                if len(self.sizes) >= MAX_FILES:
+                    return
+
+    def read(self, name, limit=MAX_READ):
+        try:
+            with open(os.path.join(self.root, *name.split("/")), "rb") as handle:
+                return handle.read(limit)
+        except OSError:
+            return b""
+
+
+def _plist(data):
+    if not data or b"<!ENTITY" in data[:65536].upper():
+        return None
+    try:
+        value = plistlib.loads(data)
+    except Exception:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+OTHER_FRAMEWORKS = [
+    ("React Native", re.compile(r"(^|/)(index\.android\.bundle|main\.jsbundle|libreactnativejni\.so|libhermes\.so)$")),
+    ("Flutter", re.compile(r"(^|/)(libflutter\.so|Flutter\.framework/Flutter|flutter_assets/AssetManifest\.(json|bin))$")),
+    ("Xamarin or .NET MAUI", re.compile(r"(^|/)(libmonodroid\.so|libxamarin-app\.so|libmonosgen-2\.0\.so|Xamarin\.iOS\.dll)$")),
+    ("Unity", re.compile(r"(^|/)(libunity\.so|UnityFramework\.framework/UnityFramework)$")),
+    ("NativeScript", re.compile(r"(^|/)(libNativeScript\.so|NativeScript\.framework/NativeScript)$")),
+]
+
+
+class App:
+    """What was found in the package. Every attribute is None or empty when the thing is absent."""
+
+    def __init__(self, path):
+        self.path = path
+        self.notes = []
+        if os.path.isdir(path):
+            self.store, self.kind = _Dir(path), "folder"
+        elif os.path.isfile(path):
+            self.store, self.kind = _Zip(path), "archive"
+            self._nested()
+        else:
+            raise AppError("no such file or folder: %s" % path)
+        self.names = sorted(self.store.sizes)
+        if not self.names:
+            raise AppError("nothing readable in %s" % path)
+        self._locate()
+
+    def _nested(self):
+        names = self.store.sizes
+        if "AndroidManifest.xml" in names or any(n.startswith("Payload/") for n in names):
+            return
+        if "base/manifest/AndroidManifest.xml" in names:
+            raise AppError("this is an Android App Bundle (.aab). Build or download the APK and scan that.")
+        inner = sorted((n for n in names if n.lower().endswith(".apk") and "/" not in n),
+                       key=lambda n: (n.lower() != "base.apk", -names[n]))
+        if inner and names[inner[0]] <= MAX_NESTED:
+            self.notes.append("The file is a bundle of APKs. Read: %s." % inner[0])
+            self.store = _Zip(io.BytesIO(self.store.read(inner[0], MAX_NESTED)))
+
+    def read(self, name, limit=MAX_READ):
+        return self.store.read(name, limit)
+
+    def text(self, name, limit=MAX_READ):
+        return self.read(name, limit).decode("utf-8", "replace")
+
+    def size(self, name):
+        return self.store.sizes.get(name, 0)
+
+    def _shortest(self, pattern):
+        hits = [n for n in self.names if re.search(pattern, n)]
+        return min(hits, key=lambda n: (n.count("/"), len(n))) if hits else None
+
+    def _xml(self, name):
+        try:
+            return axml.load(self.read(name))
+        except axml.NotXml:
+            return None
+
+    def _locate(self):
+        names = self.names
+        # iOS application folder
+        self.app_dir = ""
+        plist_name = self._shortest(r"^Payload/[^/]+\.app/Info\.plist$") or self._shortest(r"(^|/)[^/]+\.app/Info\.plist$")
+        if not plist_name and "Info.plist" in names and "AndroidManifest.xml" not in names:
+            plist_name = "Info.plist"
+        self.plist = _plist(self.read(plist_name)) if plist_name else None
+        if self.plist is not None and "CFBundleIdentifier" not in self.plist:
+            self.plist = None
+        self.plist_name = plist_name if self.plist else None
+        if self.plist_name:
+            self.app_dir = posixpath.dirname(self.plist_name)
+        self.provision = None
+        if self.plist_name:
+            raw = self.read(posixpath.join(self.app_dir, "embedded.mobileprovision"), 2 * 1024 * 1024)
+            start, end = raw.find(b"<?xml"), raw.find(b"</plist>")
+            if 0 <= start < end:
+                self.provision = _plist(raw[start:end + 8])
+
+        # Android
+        self.manifest_name = "AndroidManifest.xml" if "AndroidManifest.xml" in names else self._shortest(
+            r"(^|/)src/main/AndroidManifest\.xml$")
+        self.manifest = self._xml(self.manifest_name) if self.manifest_name else None
+        if self.manifest is not None and self.manifest.tag != "manifest":
+            self.manifest = None
+        if self.manifest_name and self.manifest is None:
+            self.notes.append("AndroidManifest.xml could not be read; Android settings were not checked.")
+
+        self.platform = "android" if self.manifest is not None and not self.plist_name else \
+            "ios" if self.plist_name and self.manifest is None else "project" if self.kind == "folder" else "unknown"
+
+        # XML resources: Cordova's config.xml and the network security configuration
+        self.cordova_config = self.cordova_config_name = None
+        self.network_configs = []
+        candidates = [n for n in names if re.search(r"(^|/)config\.xml$", n)]
+        candidates.sort(key=lambda n: (n.count("/"), len(n)))
+        res_xml = [n for n in names if re.search(r"(^|/)res/xml[^/]*/[^/]+\.xml$", n) or re.match(r"res/[^/]+\.xml$", n)]
+        for name in candidates[:20] + [n for n in res_xml if n not in candidates][:400]:
+            if self.size(name) > 2 * 1024 * 1024:
+                continue
+            root = self._xml(name)
+            if root is None:
+                continue
+            if root.tag == "widget" and self.cordova_config is None:
+                self.cordova_config, self.cordova_config_name = root, name
+            elif root.tag == "network-security-config":
+                self.network_configs.append((name, root))
+
+        # Capacitor
+        self.capacitor_config = self.capacitor_config_name = None
+        name = self._shortest(r"(^|/)capacitor\.config\.json$")
+        if name:
+            try:
+                value = json.loads(self.text(name, 4 * 1024 * 1024))
+                if isinstance(value, dict):
+                    self.capacitor_config, self.capacitor_config_name = value, name
+            except ValueError:
+                self.notes.append("%s is not valid JSON; Capacitor settings were not checked." % name)
+        elif self._shortest(r"(^|/)capacitor\.config\.(ts|js|mjs)$"):
+            self.notes.append("capacitor.config is a script here, not JSON. Scan the built app (APK or IPA), where "
+                              "the settings are written out as capacitor.config.json.")
+
+        # Where the web code lives
+        cordova_js = self._shortest(r"(^|/)(www|public)/cordova\.js$") or self._shortest(r"(^|/)cordova\.js$")
+        self.web_root = None
+        if cordova_js:
+            self.web_root = posixpath.dirname(cordova_js)
+        if self.web_root is None and self.capacitor_config_name:
+            base = posixpath.dirname(self.capacitor_config_name)
+            for folder in ("public", "www", "dist", "build"):
+                root = posixpath.join(base, folder) if base else folder
+                if posixpath.join(root, "index.html") in names:
+                    self.web_root = root
+                    break
+        if self.web_root is None:
+            index = self._shortest(r"(^|/)(www|public)/index\.html$") or self._shortest(r"^assets/([^/]+/)?index\.html$") \
+                or (self._shortest(r"^" + re.escape(self.app_dir) + r"/([^/]+/)?index\.html$") if self.app_dir else None)
+            if index:
+                self.web_root = posixpath.dirname(index)
+        prefix = (self.web_root + "/") if self.web_root else None
+        self.web_files = list(names) if self.web_root == "" else [n for n in names if prefix and n.startswith(prefix)]
+
+        # Which framework
+        bridge = self._shortest(r"(^|/)native-bridge\.js$")
+        if self.capacitor_config is not None or bridge or self._shortest(r"(^|/)capacitor\.plugins\.json$"):
+            self.framework = "Capacitor"
+        elif cordova_js or self.cordova_config is not None:
+            self.framework = "Cordova"
+        else:
+            self.framework = None
+        self.other_framework = None
+        if self.framework is None:
+            for label, pattern in OTHER_FRAMEWORKS:
+                if any(pattern.search(n) for n in names):
+                    self.other_framework = label
+                    break
+        # A React Native bundle is JavaScript too: read it for secrets, even though the WebView checks do not apply.
+        if self.framework is None and self.other_framework == "React Native":
+            bundle = self._shortest(r"(^|/)(index\.android\.bundle|main\.jsbundle)$")
+            if bundle:
+                if self.read(bundle, 4) == b"\xc6\x1f\xbc\x03":
+                    self.notes.append("The JavaScript bundle (%s) is compiled Hermes bytecode and was not read." % bundle)
+                else:
+                    self.web_files = [bundle]

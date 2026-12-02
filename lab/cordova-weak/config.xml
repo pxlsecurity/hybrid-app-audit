@@ -1,0 +1,27 @@
+<?xml version='1.0' encoding='utf-8'?>
+<widget id="test.parceldesk.cordova" version="1.0.0" xmlns="http://www.w3.org/ns/widgets" xmlns:android="http://schemas.android.com/apk/res/android">
+    <name>Parcel Desk Cordova</name>
+    <content src="index.html" />
+    <access origin="*" />
+    <allow-navigation href="*" />
+    <allow-navigation href="http://legacy.parceldesk-lab.test/*" />
+    <allow-intent href="*" />
+    <preference name="InspectableWebview" value="true" />
+    <preference name="AndroidInsecureFileModeEnabled" value="true" />
+    <plugin name="cordova-plugin-inappbrowser" spec="6.0.0" />
+    <plugin name="cordova-plugin-advanced-http" spec="3.3.1" />
+    <platform name="android">
+        <edit-config file="app/src/main/AndroidManifest.xml" mode="merge" target="/manifest/application">
+            <application android:usesCleartextTraffic="true" android:networkSecurityConfig="@xml/network_security_config" />
+        </edit-config>
+        <resource-file src="network_security_config.xml" target="app/src/main/res/xml/network_security_config.xml" />
+        <config-file target="AndroidManifest.xml" parent="/manifest/application/activity">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="parceldesk" android:host="open" />
+            </intent-filter>
+        </config-file>
+    </platform>
+</widget>

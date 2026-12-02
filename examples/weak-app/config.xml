@@ -1,0 +1,10 @@
+<?xml version='1.0' encoding='utf-8'?>
+<widget id="com.example.fieldnotes" version="2.4.0" xmlns="http://www.w3.org/ns/widgets">
+    <name>Field Notes</name>
+    <content src="index.html" />
+    <access origin="*" />
+    <allow-navigation href="*" />
+    <allow-intent href="*" />
+    <preference name="InspectableWebview" value="true" />
+    <preference name="AndroidInsecureFileModeEnabled" value="true" />
+</widget>
