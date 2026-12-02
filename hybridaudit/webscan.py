@@ -36,7 +36,7 @@ _HTTP_NOISE = re.compile(r"(^|\.)(w3\.org|xmlsoft\.org|apache\.org|mozilla\.org|
                          r"tempuri\.org|gnu\.org|json\.org|facebook\.com|goo\.gl|bit\.ly|feross\.org|mths\.be|"
                          r"dojotoolkit\.org|underscorejs\.org|lodash\.com|videojs\.com|inkscape\.org|sodipodi\.[a-z.]+)$", re.I)
 _CORDOVA_VERSION = re.compile(r"PLATFORM_VERSION_BUILD_LABEL\s*=\s*[\"']([0-9][\w.\-]*)[\"']")
-_CORDOVA_PLATFORM = re.compile(r"\bid\s*:\s*[\"'](android|ios|browser|electron)[\"']")
+_CORDOVA_PLATFORM = re.compile(r"\bid\s*:\s*[\"'](android|ios|windows|browser|electron)[\"']")
 _METADATA = re.compile(r"module\.exports\.metadata\s*=\s*(?://[^\n]*\n\s*)?(\{.*?\})\s*;?", re.S)
 
 

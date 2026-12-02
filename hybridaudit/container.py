@@ -76,6 +76,7 @@ OTHER_FRAMEWORKS = [
     ("Xamarin or .NET MAUI", re.compile(r"(^|/)(libmonodroid\.so|libxamarin-app\.so|libmonosgen-2\.0\.so|Xamarin\.iOS\.dll)$")),
     ("Unity", re.compile(r"(^|/)(libunity\.so|UnityFramework\.framework/UnityFramework)$")),
     ("NativeScript", re.compile(r"(^|/)(libNativeScript\.so|NativeScript\.framework/NativeScript)$")),
+    ("Electron", re.compile(r"(^|/)resources/app\.asar$")),
 ]
 
 
@@ -98,16 +99,24 @@ class App:
         self._locate()
 
     def _nested(self):
-        names = self.store.sizes
-        if "AndroidManifest.xml" in names or any(n.startswith("Payload/") for n in names):
-            return
-        if "base/manifest/AndroidManifest.xml" in names:
-            raise AppError("this is an Android App Bundle (.aab). Build or download the APK and scan that.")
-        inner = sorted((n for n in names if n.lower().endswith(".apk") and "/" not in n),
-                       key=lambda n: (n.lower() != "base.apk", -names[n]))
-        if inner and names[inner[0]] <= MAX_NESTED:
-            self.notes.append("The file is a bundle of APKs. Read: %s." % inner[0])
-            self.store = _Zip(io.BytesIO(self.store.read(inner[0], MAX_NESTED)))
+        """Bundles hold the real package inside: .xapk/.apks (Android), .msixbundle/.appxbundle/.msixupload (Windows)."""
+        for _ in range(3):
+            names = self.store.sizes
+            if "AndroidManifest.xml" in names or "AppxManifest.xml" in names or any(n.startswith("Payload/") for n in names):
+                return
+            if "base/manifest/AndroidManifest.xml" in names:
+                raise AppError("this is an Android App Bundle (.aab). Build or download the APK and scan that.")
+            flat = [n for n in names if "/" not in n]
+            apks = sorted((n for n in flat if n.lower().endswith(".apk")), key=lambda n: (n.lower() != "base.apk", -names[n]))
+            outer = [n for n in flat if n.lower().endswith((".msixbundle", ".appxbundle"))]
+            # in a Windows bundle the application package is the big one; the others carry languages and scales
+            inner = sorted((n for n in flat if n.lower().endswith((".msix", ".appx"))),
+                           key=lambda n: (bool(re.search(r"(language|scale)-", n, re.I)), "x64" not in n.lower(), -names[n]))
+            pick = (apks or outer or inner or [None])[0]
+            if not pick or names[pick] > MAX_NESTED:
+                return
+            self.notes.append("The file is a bundle of packages. Read: %s." % pick)
+            self.store = _Zip(io.BytesIO(self.store.read(pick, MAX_NESTED)))
 
     def read(self, name, limit=MAX_READ):
         return self.store.read(name, limit)
@@ -157,7 +166,18 @@ class App:
         if self.manifest_name and self.manifest is None:
             self.notes.append("AndroidManifest.xml could not be read; Android settings were not checked.")
 
-        self.platform = "android" if self.manifest is not None and not self.plist_name else \
+        # Windows (MSIX, APPX, or a project that holds an .appxmanifest)
+        self.appx_name = "AppxManifest.xml" if "AppxManifest.xml" in names else (
+            self._shortest(r"(^|/)package\.windows10\.appxmanifest$") or self._shortest(r"\.appxmanifest$"))
+        self.appx = None
+        if self.appx_name and self.size(self.appx_name) < 4 * 1024 * 1024:
+            self.appx = self._xml(self.appx_name)
+            if self.appx is not None and self.appx.tag != "Package":
+                self.appx = None
+        self.signed = "AppxSignature.p7x" in names
+
+        self.platform = "windows" if self.appx_name == "AppxManifest.xml" and self.appx is not None else \
+            "android" if self.manifest is not None and not self.plist_name else \
             "ios" if self.plist_name and self.manifest is None else "project" if self.kind == "folder" else "unknown"
 
         # XML resources: Cordova's config.xml and the network security configuration

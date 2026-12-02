@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.0
+
+- Windows packages: `.msix` and `.appx` files, their bundles (`.msixbundle`, `.appxbundle`, `.msixupload`), unpacked
+  packages and project folders with an `.appxmanifest`. The manifest is checked for a remote start page, content
+  rules that give web pages Windows Runtime access, debug dependencies, capabilities, and the address schemes, file
+  types and app services that open the app. New findings HYB-20 and INFO-04.
+- Electron packages are recognised and named.
+- The lab can build a Cordova Windows package (`lab/build.sh windows`).
+
 ## 1.0.0
 
 First release.

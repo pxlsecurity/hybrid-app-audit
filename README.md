@@ -1,15 +1,15 @@
 # hybrid-app-audit (`hybridaudit`)
 
-Review a Cordova, Capacitor or Ionic mobile app from its package file, without installing or running it.
+Review a Cordova, Capacitor or Ionic app from its package file, without installing or running it.
 
 A hybrid app is a web application inside a native shell. Its JavaScript can call native plugins (files, camera,
 storage), so the settings that decide *which pages may run in that shell* matter more than in a browser. Those settings
-sit in a handful of files inside the APK or IPA. `hybridaudit` opens the package, reads them and writes a report.
+sit in a handful of files inside the APK, IPA or Windows package. `hybridaudit` opens the package, reads them and writes a report.
 
 - **Reads the package only.** Nothing is installed, run or sent anywhere. No device, emulator or Android/Apple tools
   are needed.
-- **Android and iOS.** APK and IPA files, bundles of APKs (`.xapk`, `.apks`), unpacked apps, and Cordova or Capacitor
-  project folders.
+- **Android, iOS and Windows.** APK and IPA files, Windows packages (`.msix`, `.appx` and their bundles), bundles of
+  APKs (`.xapk`, `.apks`), unpacked apps, and Cordova or Capacitor project folders.
 - **Understands the compiled formats.** Android's binary XML (manifest, `config.xml`, network security
   configuration) and binary property lists are decoded by the tool itself.
 - **Every finding names the file and the setting**, with why it matters and what to change.
@@ -50,6 +50,7 @@ python3 -m hybridaudit --help
 ```sh
 hybridaudit scan app.apk                    # reports in hybridaudit-out/
 hybridaudit scan app.ipa -o review          # choose the folder
+hybridaudit scan app.msixbundle             # Windows package or bundle
 hybridaudit scan app.apk --print            # Markdown on the terminal as well
 hybridaudit scan app.apk --extract          # also copy the web code to hybridaudit-out/www
 hybridaudit scan ./my-cordova-project       # a project or an unpacked app works too
@@ -70,8 +71,8 @@ spamap scan hybridaudit-out/www
 
 | ID | Severity | Finding | Read from |
 |---|---|---|---|
-| HYB-01 | High | Pages from other hosts can reach the native bridge | `allow-navigation` (Cordova), `server.allowNavigation` (Capacitor) |
-| HYB-02 | High | The app loads its pages from a server at start | `<content src>`, `server.url` |
+| HYB-01 | High | Pages from other hosts can reach the native bridge | `allow-navigation` (Cordova), `server.allowNavigation` (Capacitor), content rules with Windows Runtime access (Windows) |
+| HYB-02 | High | The app loads its pages from a server at start | `<content src>`, `server.url`, `StartPage` (Windows) |
 | HYB-03 | Low | The network allowlist is open to every host | `<access origin="*">` |
 | HYB-04 | Medium | WebView debugging is switched on | `InspectableWebview`, `webContentsDebuggingEnabled` |
 | HYB-05 | High | The Android package is a debuggable build | `android:debuggable` |
@@ -89,16 +90,25 @@ spamap scan hybridaudit-out/www
 | HYB-17 | Medium | The iOS package is a development build | `get-task-allow` in the signing profile |
 | HYB-18 | Low | The app may ask the system to open any address | `<allow-intent href="*">` |
 | HYB-19 | Low | Bridge calls are logged in release builds | `loggingBehavior` |
-| INFO-01 | Info | Ways into the app from outside | deep links and address schemes |
+| HYB-20 | Medium | The Windows package is a debug build | dependency on debug runtime libraries |
+| INFO-01 | Info | Ways into the app from outside | deep links, address schemes, file types, app services |
 | INFO-02 | Info | Plugins that deserve a look | plugin lists of both frameworks |
 | INFO-03 | Info | Hosts named in the app | allowlists and plain-HTTP addresses |
+| INFO-04 | Info | Capabilities the Windows package asks for | `AppxManifest.xml` |
 
 Severities are a starting point. A debuggable build is expected if the client gave you a debug build on purpose; say
 so in your report and move on.
 
+## Windows packages
+
+For a Windows package the tool reads `AppxManifest.xml`: the start page, the content rules that say which web pages
+may call the Windows Runtime, the capabilities, and the address schemes, file types and app services that open the
+app. A Cordova app packaged for Windows also gets the web code checks. On Windows the content rules in the manifest
+are what is enforced, so the allowlist in `config.xml` is not reported there.
+
 ## Apps built with something else
 
-React Native, Flutter, Xamarin/.NET MAUI, Unity and NativeScript apps are recognised and named. They do not run their
+React Native, Flutter, Xamarin/.NET MAUI, Unity, NativeScript and Electron apps are recognised and named. They do not run their
 screens in a WebView, so the WebView checks do not apply: the tool checks the platform settings only, and reads a
 React Native JavaScript bundle for secrets when it is plain JavaScript (a Hermes bytecode bundle is reported as not
 read).
@@ -110,6 +120,8 @@ read).
 - Native code is not read: Java, Kotlin, Swift, Objective-C and the native half of plugins.
 - Android settings that point to a resource value (for example `android:allowBackup="@bool/..."`) are not resolved;
   the report says so.
+- On Windows it cannot see what only exists on an installed machine: who may write to the install folder, and
+  whether the app runs a local server that other programs can reach. Check those on a test machine.
 - Android App Bundles (`.aab`) are not read. Scan the APK built from the bundle.
 - iOS apps downloaded from the App Store are encrypted, but only the main program is; the files this tool reads are
   not. A decrypted copy is not needed.
@@ -126,10 +138,14 @@ read).
 | Weak Capacitor lab app, iOS (simulator build) | Capacitor 6.2, Xcode | 1 high, 5 medium, 3 low: every planted weakness found |
 | Careful Capacitor lab app, Android (release build, resources shrunk) | Capacitor 6.2, Gradle | no findings, two plugin notes |
 | Weak Cordova lab app, Android (debug build) | cordova-android 14.0.1 | 3 high, 5 medium, 5 low: every planted weakness found |
+| Weak Cordova lab app, Windows (files written by cordova-windows 7.0.1, packed unsigned by the lab script) | cordova-windows 7.0.1 | 2 high, 1 medium, 2 low, including the content rule Cordova wrote into the manifest |
 
 It was also run on four open-source Capacitor apps from F-Droid (1 MB to 25 MB). Each scan took under a second and
 needed no changes to read the files; the findings were the expected kind (no Content-Security-Policy, backups
 allowed, source maps, sample values that look like secrets).
+
+Windows support was also run on two signed packages built by Microsoft's own packaging tools, to confirm that real
+manifests and signatures are read.
 
 The lab apps are in [`lab/`](lab): real Capacitor and Cordova projects with deliberately weak settings, and a careful
 twin that must come back clean. `lab/build.sh` builds them with the normal tool chains.
@@ -137,6 +153,7 @@ twin that must come back clean. `lab/build.sh` builds them with the normal tool 
 ```sh
 lab/build.sh                                   # needs Node.js, JDK 17 and the Android SDK
 lab/build.sh ios                               # also the iOS app (needs Xcode and CocoaPods)
+lab/build.sh windows                           # only the Windows package (needs Node.js)
 HYBRIDAUDIT_LAB=lab/out python3 -m unittest discover -s tests
 ```
 

@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hybrid-app-audit"
-version = "1.0.0"
-description = "Review the settings and web code inside a Cordova, Capacitor or Ionic mobile app (APK or IPA) without running it"
+version = "1.1.0"
+description = "Review the settings and web code inside a Cordova, Capacitor or Ionic app (APK, IPA or Windows package) without running it"
 readme = "README.md"
 requires-python = ">=3.8"
 license = {text = "MIT"}
 authors = [{name = "PXLSec", email = "hello@pxlsec.com"}]
-keywords = ["security", "penetration-testing", "mobile", "cordova", "capacitor", "ionic", "android", "ios", "webview"]
+keywords = ["security", "penetration-testing", "mobile", "cordova", "capacitor", "ionic", "android", "ios", "windows", "msix", "webview"]
 
 [project.urls]
 Homepage = "https://pxlsec.com/"

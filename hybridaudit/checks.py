@@ -89,6 +89,13 @@ CATALOG = {
                "Capacitor is set to log in production. Plugin calls and their arguments, which can include personal "
                "data and tokens, go to the device log.",
                "Set loggingBehavior to 'debug' or 'none'."),
+    "HYB-20": ("medium", "The Windows package is a debug build",
+               "The package depends on debug versions of the runtime libraries. Debug builds keep checks and logging "
+               "that release builds drop, and are not what users receive.",
+               "Test and ship the release build."),
+    "INFO-04": ("info", "Capabilities the Windows package asks for",
+                "Capabilities that widen what the app, and any script running in it, can reach on the machine.",
+                "Confirm each one is needed."),
     "INFO-01": ("info", "Ways into the app from outside",
                 "Custom address schemes and web links that open the app. In a hybrid app the address usually reaches "
                 "JavaScript, so each one is input to test.",
@@ -161,6 +168,14 @@ def _cordova(app, web, report):
     # Capacitor ships a stock config.xml for Cordova plugins; its allowlist entries are not enforced there.
     if root is None or app.framework == "Capacitor":
         return
+    if app.platform == "windows":
+        # Windows enforces the content rules in AppxManifest.xml, which Cordova writes from config.xml and where it
+        # drops entries Windows does not accept. The manifest is checked instead.
+        for element in root.iter("content"):
+            src = element.get("src", "")
+            if re.match(r"https?://", src, re.I):
+                report.add("HYB-02", where, '<content src="%s">' % src)
+        return
     allowed = []
     for element in root.iter("allow-navigation"):
         href = element.get("href", "")
@@ -185,17 +200,17 @@ def _cordova(app, web, report):
     prefs = {}
     for element in root.iter("preference"):
         prefs[element.get("name", "").lower()] = element.get("value", "")
-    if _bool(prefs.get("androidinsecurefilemodeenabled", "")):
+    if _bool(prefs.get("androidinsecurefilemodeenabled", "")) and app.platform not in ("ios", "windows"):
         report.add("HYB-08", where, 'preference AndroidInsecureFileModeEnabled is "true"')
     if _bool(prefs.get("inspectablewebview", "")):
         report.add("HYB-04", where, 'preference InspectableWebview is "true"')
-    if prefs.get("scheme", "").lower() == "http" and app.platform != "ios":
+    if prefs.get("scheme", "").lower() == "http" and app.platform not in ("ios", "windows"):
         report.add("HYB-06", where, 'preference scheme is "http": the app\'s own pages are served as http://%s'
                    % (prefs.get("hostname") or "localhost"))
     for href in allowed:
         report.add("INFO-03", where, "WebView may open %s" % href)
     version = _version_tuple(web.cordova_version)
-    platform = web.cordova_platform or ("android" if app.platform == "android" else "ios" if app.platform == "ios" else "")
+    platform = web.cordova_platform or (app.platform if app.platform in ("android", "ios", "windows") else "")
     if version and platform == "android" and version < (10,):
         report.add("HYB-08", "cordova.js", "cordova-android %s serves the app from file:// (10.0 and newer use "
                                            "https://localhost)" % web.cordova_version)
@@ -331,6 +346,79 @@ def _ios(app, report):
             report.facts.append(("Signing", "development or ad hoc profile (%d devices)" % len(app.provision["ProvisionedDevices"])))
 
 
+WINDOWS_CAPABILITIES = {
+    "runFullTrust": "runs outside the app sandbox with the user's full rights",
+    "broadFileSystemAccess": "can read and write every file the user can",
+    "allowElevation": "may ask to run as administrator",
+    "unvirtualizedResources": "writes to the real registry and file system, not a private copy",
+    "packageManagement": "can install and remove other packages",
+    "privateNetworkClientServer": "can connect to, and accept connections from, the local network",
+    "internetClientServer": "can accept incoming connections from the internet",
+    "enterpriseAuthentication": "can use the signed-in Windows domain credentials",
+    "sharedUserCertificates": "can use the user's certificates and smart cards",
+    "documentsLibrary": "can read the user's Documents folder",
+    "removableStorage": "can read removable drives",
+    "inputInjectionBrokered": "can send keyboard and mouse input to other apps",
+    "appDiagnostics": "can read diagnostic information about other apps",
+}
+
+
+def _windows(app, report):
+    root = app.appx
+    if root is None:
+        return
+    where = app.appx_name
+    identity = root.find("Identity")
+    if identity is not None:
+        report.facts.append(("Package", identity.get("Name", "?")))
+        report.facts.append(("Version", identity.get("Version", "?")))
+        if identity.get("Publisher"):
+            report.facts.append(("Publisher", identity.get("Publisher")))
+    family = root.find("Dependencies/TargetDeviceFamily")
+    if family is not None:
+        report.facts.append(("Windows", "%s, minimum %s" % (family.get("Name", "?"), family.get("MinVersion", "?"))))
+    if app.platform == "windows" and app.kind == "archive":
+        report.facts.append(("Signature", "present" if app.signed else "none (the package is not signed)"))
+    for dependency in root.iter("PackageDependency"):
+        if re.search(r"\.Debug(\.|$)", dependency.get("Name", ""), re.I):
+            report.add("HYB-20", where, "depends on %s" % dependency.get("Name"))
+    for application in root.iter("Application"):
+        start = application.get("StartPage", "")
+        if start:
+            report.facts.append(("Start page", start))
+            if re.match(r"https?://", start, re.I):
+                report.add("HYB-02", where, 'StartPage="%s"' % start)
+                if start.lower().startswith("http://"):
+                    report.add("HYB-06", where, "start page is loaded over plain HTTP (%s)" % start)
+        for rule in application.iter("Rule"):
+            match, access = rule.get("Match", ""), rule.get("WindowsRuntimeAccess", "none")
+            if rule.get("Type", "include") != "include" or match.lower().startswith("ms-appx"):
+                continue
+            if access.lower() == "none":
+                report.add("INFO-03", where, "WebView may open %s" % match)
+            elif match.lower().startswith("http://"):
+                report.add("HYB-01", where, 'content rule "%s" gives a plain-HTTP page Windows Runtime access (%s)' % (match, access))
+            elif _any_host(match):
+                report.add("HYB-01", where, 'content rule "%s" gives pages on any host Windows Runtime access (%s)' % (match, access))
+            else:
+                report.add("INFO-03", where, "pages on %s may call the Windows Runtime (%s)" % (match, access))
+    for element in root.iter():
+        if element.tag in ("Capability", "DeviceCapability"):
+            name = element.get("Name", "")
+            if name in WINDOWS_CAPABILITIES:
+                report.add("INFO-04", where, "%s: %s" % (name, WINDOWS_CAPABILITIES[name]))
+            elif element.tag == "DeviceCapability" and name:
+                report.add("INFO-04", where, "%s (device)" % name)
+        elif element.tag == "Protocol" and element.get("Name"):
+            report.add("INFO-01", where, "%s:// opens the app" % element.get("Name"))
+        elif element.tag == "FileType" and element.text:
+            report.add("INFO-01", where, "files ending %s open the app" % element.text.strip())
+        elif element.tag == "AppService" and element.get("Name"):
+            report.add("INFO-01", where, "app service %s can be called by other apps" % element.get("Name"))
+        elif element.tag == "ExecutionAlias" and element.get("Alias"):
+            report.add("INFO-01", where, "command %s starts the app" % element.get("Alias"))
+
+
 def _web(app, web, report):
     page = web.page
     if page is not None:
@@ -392,6 +480,7 @@ def analyze(app, web):
         report.facts.append(("Framework", app.other_framework + " (not a WebView app)"))
     _android(app, report)
     _ios(app, report)
+    _windows(app, report)
     _cordova(app, web, report)
     _capacitor(app, report)
     _web(app, web, report)
@@ -409,7 +498,7 @@ def analyze(app, web):
     if web.skipped:
         report.not_checked.append("Files too large to read: %s." % ", ".join(web.skipped[:8]))
     report.not_checked += [
-        "Native code (Java, Kotlin, Swift, Objective-C and plugin code) was not read.",
+        "Native code (Java, Kotlin, Swift, Objective-C, C#, C++ and plugin code) was not read.",
         "Nothing was run: how the app behaves on a device, and what its servers accept, still needs testing.",
         "A finding here is a setting or a pattern in a file. Confirm it in the running app before reporting it.",
     ]

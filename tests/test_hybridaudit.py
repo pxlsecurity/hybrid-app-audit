@@ -238,6 +238,93 @@ class OtherInputs(Temp):
             App(os.path.join(self.tmp, "missing.apk"))
 
 
+APPX = ('<?xml version="1.0" encoding="utf-8"?><Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" '
+        'xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" '
+        'xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities">'
+        '<Identity Name="Test.Shop" Publisher="CN=Test" Version="2.3.0.0"/>'
+        '<Dependencies><TargetDeviceFamily Name="Windows.Universal" MinVersion="10.0.17763.0"/>%s</Dependencies>'
+        '<Applications><Application Id="App" StartPage="%s"><uap:ApplicationContentUriRules>%s'
+        '</uap:ApplicationContentUriRules><Extensions><uap:Extension Category="windows.protocol">'
+        '<uap:Protocol Name="testshop"/></uap:Extension><uap:Extension Category="windows.fileTypeAssociation">'
+        '<uap:FileTypeAssociation Name="order"><uap:SupportedFileTypes><uap:FileType>.shoporder</uap:FileType>'
+        '</uap:SupportedFileTypes></uap:FileTypeAssociation></uap:Extension></Extensions></Application></Applications>'
+        '<Capabilities><Capability Name="internetClient"/><Capability Name="privateNetworkClientServer"/>'
+        '<rescap:Capability Name="broadFileSystemAccess"/><DeviceCapability Name="webcam"/></Capabilities></Package>')
+
+
+class Windows(Temp):
+    WEAK_RULES = ('<uap:Rule Match="https://*.shop.test/" Type="include" WindowsRuntimeAccess="all"/>'
+                  '<uap:Rule Match="http://old.shop.test/" Type="include" WindowsRuntimeAccess="allowForWebOnly"/>'
+                  '<uap:Rule Match="https://*/*" Type="include" WindowsRuntimeAccess="all"/>'
+                  '<uap:Rule Match="https://help.shop.test/" Type="include" WindowsRuntimeAccess="none"/>'
+                  '<uap:Rule Match="https://ads.shop.test/" Type="exclude"/>'
+                  '<uap:Rule Match="ms-appx-web:///" Type="include" WindowsRuntimeAccess="all"/>')
+
+    def package(self, name, manifest, extra=None):
+        files = {"AppxManifest.xml": manifest, "www/index.html": PAGE % "", "www/cordova.js": CORDOVA_JS.replace(
+                     "android", "windows") % "7.0.1",
+                 "config.xml": '<widget xmlns="http://www.w3.org/ns/widgets"><allow-navigation href="*"/>'
+                               '<preference name="InspectableWebview" value="true"/></widget>'}
+        files.update(extra or {})
+        return build(self.tmp, name, files)
+
+    def test_weak_package(self):
+        debug = '<PackageDependency Name="Microsoft.VCLibs.140.00.Debug" MinVersion="14.0.0.0" Publisher="CN=Microsoft"/>'
+        app, _, report, found = run(self.package("weak.msix", APPX % (debug, "ms-appx-web:///www/index.html", self.WEAK_RULES)))
+        self.assertEqual((app.platform, app.framework, app.web_root), ("windows", "Cordova", "www"))
+        self.assertEqual(len(found["HYB-01"]["items"]), 2)                 # plain HTTP, and any host; not config.xml's "*"
+        self.assertTrue(all("AppxManifest.xml" in i for i in found["HYB-01"]["items"]))
+        self.assertNotIn("HYB-04", found)                                  # InspectableWebview is not a Windows setting
+        self.assertIn("HYB-20", found)
+        self.assertIn("HYB-09", found)
+        info = " | ".join(found["INFO-03"]["items"])
+        self.assertIn("*.shop.test", info)
+        self.assertIn("help.shop.test", info)
+        self.assertNotIn("ads.shop.test", info)
+        entries = " | ".join(found["INFO-01"]["items"])
+        self.assertIn("testshop://", entries)
+        self.assertIn(".shoporder", entries)
+        capabilities = " | ".join(found["INFO-04"]["items"])
+        for name in ("privateNetworkClientServer", "broadFileSystemAccess", "webcam (device)"):
+            self.assertIn(name, capabilities)
+        self.assertNotIn("internetClient:", capabilities)
+        self.assertIn(("Signature", "none (the package is not signed)"), report.facts)
+        self.assertIn(("Framework", "Cordova (windows platform 7.0.1)"), report.facts)
+
+    def test_remote_start_page_and_signed_package(self):
+        path = self.package("remote.appx", APPX % ("", "http://app.shop.test/start", ""), {"AppxSignature.p7x": b"\x00"})
+        _, _, report, found = run(path)
+        self.assertIn("HYB-02", found)
+        self.assertTrue(any("plain HTTP" in i for i in found["HYB-06"]["items"]))
+        self.assertNotIn("HYB-20", found)
+        self.assertIn(("Signature", "present"), report.facts)
+
+    def test_bundle_picks_the_application_package(self):
+        with open(self.package("inner.msix", APPX % ("", "ms-appx-web:///www/index.html", self.WEAK_RULES)), "rb") as handle:
+            inner = handle.read()
+        small = io.BytesIO()
+        with zipfile.ZipFile(small, "w") as archive:
+            archive.writestr("AppxManifest.xml", "<Package/>")
+        bundle = build(self.tmp, "shop.msixbundle", {
+            "AppxMetadata/AppxBundleManifest.xml": "<Bundle/>", "Shop_2.3.0.0_x64.msix": inner,
+            "Shop_2.3.0.0_language-de.msix": small.getvalue() + b"\x00" * (len(inner) + 100)})
+        with open(bundle, "rb") as handle:
+            upload = build(self.tmp, "shop.msixupload", {"shop.msixbundle": handle.read(), "shop.appxsym": b"x"})
+        for path in (bundle, upload):
+            app, _, report, found = run(path)
+            self.assertEqual(app.platform, "windows")
+            self.assertIn("HYB-01", found)
+            self.assertTrue(any("Shop_2.3.0.0_x64.msix" in note for note in report.not_checked))
+
+    def test_electron_package_is_named(self):
+        path = build(self.tmp, "desk.msix", {"AppxManifest.xml": (APPX % ("", "", "")).replace(' StartPage=""', ' Executable="app/Desk.exe"'),
+                                             "app/resources/app.asar": b"\x04\x00\x00\x00"})
+        app, _, report, found = run(path)
+        self.assertEqual(app.other_framework, "Electron")
+        self.assertIn("INFO-04", found)
+        self.assertTrue(any("Electron" in note for note in report.not_checked))
+
+
 class Extraction(Temp):
     def test_paths_stay_inside_the_output_folder(self):
         path = build(self.tmp, "evil.apk", {
@@ -285,6 +372,16 @@ class Lab(unittest.TestCase):
         for fid in ("HYB-01", "HYB-04", "HYB-06", "HYB-09", "HYB-11", "HYB-13", "HYB-14", "HYB-15", "HYB-19", "INFO-02"):
             self.assertIn(fid, found, fid)
         self.assertNotIn("HYB-05", found)
+
+    def test_weak_cordova_windows_package(self):
+        if not os.path.isfile(self.path("cordova-weak.appx")):
+            self.skipTest("the Windows lab package was not built (lab/build.sh windows)")
+        app, _, _, found = run(self.path("cordova-weak.appx"))
+        self.assertEqual((app.platform, app.framework), ("windows", "Cordova"))
+        for fid in ("HYB-01", "HYB-10", "HYB-12", "HYB-13", "HYB-15", "INFO-02"):
+            self.assertIn(fid, found, fid)
+        self.assertEqual(len(found["HYB-01"]["items"]), 1)
+        self.assertIn("Windows Runtime access", found["HYB-01"]["items"][0])
 
     def test_careful_capacitor_apk(self):
         _, _, _, found = run(self.path("capacitor-careful.apk"))
