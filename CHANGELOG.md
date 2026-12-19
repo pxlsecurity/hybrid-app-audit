@@ -14,6 +14,12 @@
   Reported by musehunt15.
 - A `webDir` such as `build` or `build/web` is read too, although `build` folders are otherwise skipped in project
   folders (Gradle output). Reported by musehunt15.
+- Capacitor's `webDir` now comes before a `cordova.js` found elsewhere in the project. Before, a `www/cordova.js` left
+  over from an older build moved the scan to that folder and the real web code was not read. The other folder is
+  named under "Not checked". Plain Cordova projects still use the folder with `cordova.js`. Reported by musehunt15.
+- A navigation or access rule with a wildcard in front of a public suffix (`*.com`, `*.co.uk`, `https://*.com/*`)
+  now counts as any host (HYB-01, HYB-03) instead of being listed as INFO-03. `*.example.com` is still only listed.
+  Reported by musehunt15.
 
 ## 1.1.0
 

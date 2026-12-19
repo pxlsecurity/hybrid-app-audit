@@ -133,12 +133,54 @@ def _bool(value):
     return str(value).strip().lower() in ("true", "1", "yes")
 
 
+# Public suffixes: names under which anyone can register a domain. A wildcard directly in front of one ("*.com",
+# "*.co.uk") matches hosts owned by anybody. Not the full Public Suffix List; any "*.<single label>" counts as well.
+PUBLIC_SUFFIXES = frozenset("""
+com net org edu gov mil int info biz name pro mobi asia tel travel jobs museum aero coop cat post xxx
+io dev app co ai me tv cc ws xyz online site website store shop tech cloud live life world today news blog page
+link click top club fun space digital email agency network systems solutions services company global one
+host web art design studio media social team zone center group plus run wiki
+co.uk org.uk me.uk ltd.uk plc.uk net.uk ac.uk gov.uk nhs.uk sch.uk
+com.au net.au org.au edu.au gov.au id.au asn.au
+co.nz net.nz org.nz govt.nz ac.nz
+co.za org.za gov.za ac.za net.za web.za
+co.jp ne.jp or.jp ac.jp go.jp ad.jp ed.jp gr.jp lg.jp
+com.br net.br org.br gov.br edu.br
+com.cn net.cn org.cn gov.cn edu.cn ac.cn
+com.hk net.hk org.hk gov.hk edu.hk
+com.tw net.tw org.tw gov.tw edu.tw idv.tw
+com.sg net.sg org.sg gov.sg edu.sg
+com.my net.my org.my gov.my edu.my
+co.in net.in org.in gov.in ac.in edu.in firm.in gen.in ind.in
+co.kr ne.kr or.kr go.kr ac.kr re.kr
+co.id or.id ac.id go.id web.id
+com.mx net.mx org.mx gob.mx edu.mx
+com.ar net.ar org.ar gob.ar edu.ar
+com.tr net.tr org.tr gov.tr edu.tr
+com.ua net.ua org.ua gov.ua edu.ua
+com.pl net.pl org.pl
+co.il org.il ac.il gov.il
+com.sa net.sa org.sa gov.sa edu.sa
+com.eg com.ng com.pk com.ph com.vn com.co com.pe com.ve com.ec com.uy com.bo com.py com.gt com.do
+co.th in.th ac.th go.th co.ke co.tz co.ug co.zw co.at or.at co.hu
+github.io gitlab.io netlify.app vercel.app herokuapp.com pages.dev workers.dev web.app firebaseapp.com
+appspot.com azurewebsites.net cloudfront.net amazonaws.com s3.amazonaws.com blogspot.com
+""".split())
+
+
 def _any_host(pattern):
     value = pattern.strip()
     if value in ("*", "*://*", "*://*/*"):
         return True
     host = re.sub(r"^[a-z*]+://", "", value, flags=re.I).split("/", 1)[0]
-    return host in ("*", "*.*")
+    host = re.sub(r":(\d+|\*)$", "", host.rsplit("@", 1)[-1]).lower().rstrip(".")
+    if host in ("*", "*.*"):
+        return True
+    if host.startswith("*."):
+        rest = host[2:]
+        # a wildcard in front of a public suffix, or of a single label (a top-level domain), matches anybody's host
+        return "." not in rest or rest in PUBLIC_SUFFIXES or "*" in rest
+    return False
 
 
 def _version_tuple(text):

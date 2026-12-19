@@ -565,6 +565,90 @@ class WebDir(Temp):
         self.assertIn("HYB-12", found)
 
 
+class WebDirPriority(Temp):
+    """A cordova.js left over from an older build must not move the scan away from Capacitor's webDir."""
+    WEAK_PAGE, WEAK_JS, CLEAN_PAGE, CLEAN_JS = WebDir.WEAK_PAGE, WebDir.WEAK_JS, WebDir.CLEAN_PAGE, WebDir.CLEAN_JS
+    project = WebDir.project
+
+    def add(self, root, files):
+        for name, data in files.items():
+            full = os.path.join(root, name)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, "w") as handle:
+                handle.write(data)
+
+    def leftover(self, folder):
+        return {folder + "/index.html": self.CLEAN_PAGE, folder + "/cordova.js": CORDOVA_JS % "12.0.0",
+                folder + "/assets/app.js": self.CLEAN_JS}
+
+    def test_stray_www_cordova_js(self):
+        root = self.project("web", folder="web")
+        self.add(root, self.leftover("www"))
+        app, _, report, found = run(root)
+        self.assertEqual(app.web_root, "web")
+        self.assertIn("HYB-12", found)
+        self.assertIn("HYB-11", found)
+        self.assertTrue(any(n.startswith("www/ also holds web code") for n in report.not_checked), report.not_checked)
+        self.assertEqual(main(["scan", root, "--no-files", "--fail-on", "high"]), 2)
+
+    def test_stray_cordova_js_in_a_subfolder(self):
+        root = self.project("web", folder="web")
+        self.add(root, self.leftover("legacy/www"))
+        app, _, _, found = run(root)
+        self.assertEqual(app.web_root, "web")
+        self.assertIn("HYB-12", found)
+
+    def test_clean_web_and_leftover_folder(self):
+        root = self.project("web", self.CLEAN_PAGE, self.CLEAN_JS, folder="web")
+        self.add(root, self.leftover("legacy/www"))
+        _, _, _, found = run(root)
+        self.assertEqual(found, {})
+
+    def test_plain_cordova_project(self):
+        root = os.path.join(self.tmp, "project")
+        self.add(root, {"config.xml": '<widget xmlns="http://www.w3.org/ns/widgets"><content src="index.html"/></widget>',
+                        "www/index.html": PAGE % CSP, "www/cordova.js": CORDOVA_JS % "12.0.0",
+                        "www/app.js": self.WEAK_JS})
+        app, _, _, found = run(root)
+        self.assertEqual((app.framework, app.web_root), ("Cordova", "www"))
+        self.assertIn("HYB-12", found)
+
+
+class WildcardSuffix(Temp):
+    """A wildcard in front of a public suffix ("*.com") matches any host, like "*"."""
+
+    def capacitor(self, entry):
+        files = {"AndroidManifest.xml": MANIFEST % ('android:allowBackup="false"', ""),
+                 "assets/capacitor.config.json": json.dumps({"appId": "t.cap", "server": {"allowNavigation": [entry]}}),
+                 "assets/native-bridge.js": "// bridge",
+                 "assets/public/index.html": "<html><head>%s</head></html>" % CSP}
+        return build(self.tmp, "nav.apk", files)
+
+    def cordova(self, href):
+        files = {"AndroidManifest.xml": MANIFEST % ('android:allowBackup="false"', ""),
+                 "res/xml/config.xml": '<widget xmlns="http://www.w3.org/ns/widgets"><content src="index.html"/>'
+                                       '<allow-navigation href="%s"/></widget>' % href,
+                 "assets/www/index.html": PAGE % CSP, "assets/www/cordova.js": CORDOVA_JS % "14.0.1"}
+        return build(self.tmp, "nav.apk", files)
+
+    def test_wildcard_before_public_suffix_is_any_host(self):
+        for path in (self.capacitor("*.com"), self.capacitor("*.co.uk"), self.cordova("https://*.com/*")):
+            with self.subTest(path=path):
+                _, _, _, found = run(path)
+                self.assertIn("HYB-01", found)
+                self.assertEqual(found["HYB-01"]["severity"], "high")
+                self.assertNotIn("INFO-03", found)
+                self.assertEqual(main(["scan", path, "--no-files", "--fail-on", "high"]), 2)
+
+    def test_wildcard_before_a_registrable_domain_is_listed_only(self):
+        for path in (self.capacitor("*.example.com"), self.capacitor("example.com"),
+                     self.cordova("https://*.example.com/*")):
+            with self.subTest(path=path):
+                _, _, _, found = run(path)
+                self.assertNotIn("HYB-01", found)
+                self.assertEqual(set(found), {"INFO-03"})
+
+
 @unittest.skipUnless(os.environ.get("HYBRIDAUDIT_LAB"), "set HYBRIDAUDIT_LAB to the folder with the built lab apps")
 class Lab(unittest.TestCase):
     def path(self, name):

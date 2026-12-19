@@ -281,23 +281,28 @@ class App:
 
         # Where the web code lives
         cordova_js = self._shortest(r"(^|/)(www|public)/cordova\.js$") or self._shortest(r"(^|/)cordova\.js$")
-        self.web_root = None
+        self.web_root = web_dir_config = None
+        # Capacitor's webDir names the folder with the built web code. It is read from every config copy, relative
+        # to that copy's folder, and never followed outside the scanned package or folder.
+        for config_name, config in self.capacitor_configs:
+            root = _web_dir(posixpath.dirname(config_name), config.get("webDir"))
+            if root is None:
+                continue
+            # the folder walk skips build/ and similar folders; read one when webDir names it explicitly
+            if self.kind == "folder" and root and SKIP_DIRS & set(root.split("/")) and self.store.include(root):
+                names = self.names = sorted(self.store.sizes)
+            prefix = (root + "/") if root else ""
+            if posixpath.join(root, "index.html") in names or any(n.startswith(prefix) for n in names):
+                self.web_root, web_dir_config = root, config_name
+                break
+        # webDir comes first: a cordova.js left over from an older Cordova build must not move the scan elsewhere.
         if cordova_js:
-            self.web_root = posixpath.dirname(cordova_js)
-        if self.web_root is None:
-            # Capacitor's webDir names the folder with the built web code. It is read from every config copy, relative
-            # to that copy's folder, and never followed outside the scanned package or folder.
-            for config_name, config in self.capacitor_configs:
-                root = _web_dir(posixpath.dirname(config_name), config.get("webDir"))
-                if root is None:
-                    continue
-                # the folder walk skips build/ and similar folders; read one when webDir names it explicitly
-                if self.kind == "folder" and root and SKIP_DIRS & set(root.split("/")) and self.store.include(root):
-                    names = self.names = sorted(self.store.sizes)
-                prefix = (root + "/") if root else ""
-                if posixpath.join(root, "index.html") in names or any(n.startswith(prefix) for n in names):
-                    self.web_root = root
-                    break
+            cordova_root = posixpath.dirname(cordova_js)
+            if self.web_root is None:
+                self.web_root = cordova_root
+            elif cordova_root != self.web_root and not cordova_root.startswith(self.web_root + "/" if self.web_root else ""):
+                self.notes.append("%s/ also holds web code (it has cordova.js) but was not read: webDir in %s points "
+                                  "to %s/." % (cordova_root or ".", web_dir_config, self.web_root or "."))
         if self.web_root is None and self.capacitor_config_name:
             base = posixpath.dirname(self.capacitor_config_name)
             for folder in ("public", "www", "dist", "build"):
