@@ -12,6 +12,8 @@
   and findings such as HYB-11 and HYB-12 were missed. A `webDir` that leads outside the scanned folder is not
   followed. When no web code is found the report now says plainly that HYB-09 to HYB-15 were not checked.
   Reported by musehunt15.
+- A `webDir` such as `build` or `build/web` is read too, although `build` folders are otherwise skipped in project
+  folders (Gradle output). Reported by musehunt15.
 
 ## 1.1.0
 

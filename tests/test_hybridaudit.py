@@ -534,6 +534,31 @@ class WebDir(Temp):
         self.assertNotIn("HYB-12", found)
         self.assertTrue(any("HYB-09 to HYB-15" in n and "not read" in n for n in report.not_checked), report.not_checked)
 
+    def test_webdir_in_a_folder_the_walk_skips(self):
+        for value in ("build", "build/web"):
+            with self.subTest(webDir=value):
+                self.assert_web_findings(value, value)
+                shutil.rmtree(os.path.join(self.tmp, "project"))
+
+    def test_webdir_symlink_out_of_the_project_is_not_followed(self):
+        outside = os.path.join(self.tmp, "elsewhere")
+        os.makedirs(os.path.join(outside, "assets"))
+        with open(os.path.join(outside, "index.html"), "w") as handle:
+            handle.write(self.WEAK_PAGE)
+        with open(os.path.join(outside, "assets", "app.js"), "w") as handle:
+            handle.write(self.WEAK_JS)
+        root = self.project("build")
+        os.symlink(outside, os.path.join(root, "build"))
+        app, _, _, found = run(root)
+        self.assertIsNone(app.web_root)
+        self.assertNotIn("HYB-12", found)
+
+    def test_build_folder_is_still_skipped_without_webdir(self):
+        root = self.project("web", folder="build")
+        app, _, _, found = run(root)
+        self.assertIsNone(app.web_root)
+        self.assertNotIn("HYB-12", found)
+
     def test_missing_webdir_folder_falls_back_to_usual_folders(self):
         app, _, _, found = run(self.project("missing", folder="www"))
         self.assertEqual(app.web_root, "www")

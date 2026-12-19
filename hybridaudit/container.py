@@ -52,6 +52,28 @@ class _Dir:
                 if len(self.sizes) >= MAX_FILES:
                     return
 
+    def include(self, rel):
+        """Read a folder the walk skipped (for example build/), because a config names it as the web code folder.
+        Only a real folder inside the root is read; symbolic links are not followed."""
+        folder = self.root
+        for part in rel.split("/"):
+            folder = os.path.join(folder, part)
+            if os.path.islink(folder) or not os.path.isdir(folder):
+                return False
+        root = os.path.realpath(self.root)
+        if not os.path.realpath(folder).startswith(root + os.sep):
+            return False
+        for current, dirs, files in os.walk(folder, followlinks=False):
+            dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not os.path.islink(os.path.join(current, d))]
+            for name in files:
+                full = os.path.join(current, name)
+                if len(self.sizes) >= MAX_FILES:
+                    return True
+                if os.path.islink(full) or not os.path.isfile(full):
+                    continue
+                self.sizes[os.path.relpath(full, self.root).replace(os.sep, "/")] = os.path.getsize(full)
+        return True
+
     def read(self, name, limit=MAX_READ):
         try:
             with open(os.path.join(self.root, *name.split("/")), "rb") as handle:
@@ -269,6 +291,9 @@ class App:
                 root = _web_dir(posixpath.dirname(config_name), config.get("webDir"))
                 if root is None:
                     continue
+                # the folder walk skips build/ and similar folders; read one when webDir names it explicitly
+                if self.kind == "folder" and root and SKIP_DIRS & set(root.split("/")) and self.store.include(root):
+                    names = self.names = sorted(self.store.sizes)
                 prefix = (root + "/") if root else ""
                 if posixpath.join(root, "index.html") in names or any(n.startswith(prefix) for n in names):
                     self.web_root = root
