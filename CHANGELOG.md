@@ -26,6 +26,10 @@
   the Cordova checks and the weak `config.xml` gave no findings. `webDir` is now used only in project folders. When
   the Cordova checks are skipped for a Capacitor app, "Not checked" names the file that showed it is Capacitor.
   Reported by musehunt15.
+- Wildcards in front of shared hosting where anybody can get a subdomain (`*.r2.dev`, `*.fly.dev`, `*.onrender.com`,
+  `*.deno.dev`, `*.railway.app`, `*.trycloudflare.com`, `*.ngrok-free.app` and the rest) now count as any host
+  (HYB-01, HYB-03). The private section of the Public Suffix List (version 2026-12-17) ships in
+  `hybridaudit/data/public_suffix_private.dat` under its own licence, MPL-2.0. Reported by musehunt15.
 
 ## 1.1.0
 

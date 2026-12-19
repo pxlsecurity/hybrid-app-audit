@@ -20,3 +20,6 @@ hybridaudit = "hybridaudit.cli:main"
 
 [tool.setuptools]
 packages = ["hybridaudit"]
+
+[tool.setuptools.package-data]
+hybridaudit = ["data/*.dat"]

@@ -640,6 +640,16 @@ class WildcardSuffix(Temp):
                 self.assertNotIn("INFO-03", found)
                 self.assertEqual(main(["scan", path, "--no-files", "--fail-on", "high"]), 2)
 
+    def test_wildcard_before_shared_hosting_is_any_host(self):
+        for entry in ("*.r2.dev", "*.fly.dev", "*.onrender.com", "*.deno.dev", "*.railway.app",
+                      "*.trycloudflare.com", "*.ngrok-free.app"):
+            with self.subTest(entry=entry):
+                path = self.capacitor(entry)
+                _, _, _, found = run(path)
+                self.assertIn("HYB-01", found)
+                self.assertEqual(found["HYB-01"]["severity"], "high")
+                self.assertEqual(main(["scan", path, "--no-files", "--fail-on", "high"]), 2)
+
     def test_wildcard_before_a_registrable_domain_is_listed_only(self):
         for path in (self.capacitor("*.example.com"), self.capacitor("example.com"),
                      self.cordova("https://*.example.com/*")):

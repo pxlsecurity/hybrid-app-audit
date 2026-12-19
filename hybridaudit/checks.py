@@ -1,5 +1,6 @@
 """Turn what was read into findings. Every finding names the file and the setting it came from."""
 
+import os
 import re
 
 SEVERITIES = ["critical", "high", "medium", "low", "info"]
@@ -168,6 +169,50 @@ appspot.com azurewebsites.net cloudfront.net amazonaws.com s3.amazonaws.com blog
 """.split())
 
 
+def _load_private_suffixes():
+    """The PRIVATE DOMAINS section of the Public Suffix List: shared hosting where anybody can get a subdomain
+    (r2.dev, fly.dev, onrender.com ...). Returns the rules, the wildcard rules, the exceptions and every domain that
+    has such a rule beneath it (railway.app, above up.railway.app)."""
+    rules, wild, exceptions, parents = set(), set(), set(), set()
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "public_suffix_private.dat")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            lines = handle.read().splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        line = line.strip().lower()
+        if not line or line.startswith("//"):
+            continue
+        if line.startswith("!"):
+            exceptions.add(line[1:])
+            continue
+        if line.startswith("*."):
+            line = line[2:]
+            wild.add(line)
+        else:
+            rules.add(line)
+        labels = line.split(".")
+        for i in range(1, len(labels) - 1):
+            parents.add(".".join(labels[i:]))
+    return frozenset(rules), frozenset(wild), frozenset(exceptions), frozenset(parents)
+
+
+PRIVATE_SUFFIXES, PRIVATE_WILDCARDS, PRIVATE_EXCEPTIONS, PRIVATE_PARENTS = _load_private_suffixes()
+
+
+def _public_suffix(name):
+    """True when anybody can register or be given a host directly under name."""
+    if "." not in name or name in PUBLIC_SUFFIXES or name in PRIVATE_SUFFIXES:
+        return True
+    if name in PRIVATE_EXCEPTIONS:
+        return False
+    if name.split(".", 1)[1] in PRIVATE_WILDCARDS:
+        return True
+    # Cordova and Capacitor wildcards cover several labels, so *.railway.app also matches *.up.railway.app
+    return name in PRIVATE_PARENTS
+
+
 def _any_host(pattern):
     value = pattern.strip()
     if value in ("*", "*://*", "*://*/*"):
@@ -179,7 +224,7 @@ def _any_host(pattern):
     if host.startswith("*."):
         rest = host[2:]
         # a wildcard in front of a public suffix, or of a single label (a top-level domain), matches anybody's host
-        return "." not in rest or rest in PUBLIC_SUFFIXES or "*" in rest
+        return "*" in rest or _public_suffix(rest)
     return False
 
 
