@@ -6,6 +6,12 @@
   platform reads comes first (`assets/capacitor.config.json` and `res/xml/config.xml` on Android, the copies inside
   the `.app` folder on iOS). Before, a clean copy at the package root was read instead and the real settings were
   never checked. When there is more than one copy the report lists them. Reported by musehunt15.
+- In a Capacitor project folder the web code is now read from the folder `webDir` names in
+  `capacitor.config.json` (for example `web`, `out` or `dist/browser`), relative to the config file. Before, only
+  `public`, `www`, `dist` and `build` were tried, so a project with another `webDir` was scanned without its web code
+  and findings such as HYB-11 and HYB-12 were missed. A `webDir` that leads outside the scanned folder is not
+  followed. When no web code is found the report now says plainly that HYB-09 to HYB-15 were not checked.
+  Reported by musehunt15.
 
 ## 1.1.0
 

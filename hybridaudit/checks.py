@@ -457,6 +457,11 @@ def _web(app, web, report):
                 report.add("HYB-11", where, "<script src=\"%s\">" % src)
                 if src.lower().startswith("http://"):
                     report.add("HYB-06", where, "script is loaded over plain HTTP (%s)" % src)
+    elif app.framework and app.web_root is None:
+        report.not_checked.append(
+            "The web code was not found, so it was not read: the web code checks (HYB-09 to HYB-15) were not done. "
+            + ("Set webDir in capacitor.config.json, or build the web code first. " if app.kind == "folder" else "")
+            + "Scanning the built app (APK or IPA) reads the web code shipped inside it.")
     elif app.framework:
         report.not_checked.append("No start page (index.html) was found, so the Content-Security-Policy was not checked.")
     for name in web.nocheck:

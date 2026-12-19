@@ -454,6 +454,92 @@ class DecoyConfig(Temp):
         self.assertIn("HYB-02", found)                          # the generated copy is checked too
 
 
+class WebDir(Temp):
+    """A Capacitor project folder: the web code is wherever webDir in capacitor.config.json points."""
+    WEAK_PAGE = ("<html><head>%s</head><body><script src=\"https://cdn.example.test/lib.js\"></script>"
+                 "<script src=\"assets/app.js\"></script></body></html>" % CSP)
+    WEAK_JS = "Capacitor.Plugins.Http.setServerTrustMode('nocheck', {});\n"
+    CLEAN_PAGE = "<html><head>%s</head><body><script src=\"assets/app.js\"></script></body></html>" % CSP
+    CLEAN_JS = "console.log('ready');\n"
+
+    def project(self, web_dir, page=WEAK_PAGE, script=WEAK_JS, folder=None, config_dir=""):
+        root = os.path.join(self.tmp, "project")
+        config = {"appId": "test.cap", "appName": "Shop"}
+        if web_dir is not None:
+            config["webDir"] = web_dir
+        files = {os.path.join(config_dir, "capacitor.config.json"): json.dumps(config)}
+        if folder is not None:
+            files[os.path.join(folder, "index.html")] = page
+            files[os.path.join(folder, "assets", "app.js")] = script
+        for name, data in files.items():
+            full = os.path.join(root, name)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, "w") as handle:
+                handle.write(data)
+        return root
+
+    def assert_web_findings(self, web_dir, folder):
+        app, _, _, found = run(self.project(web_dir, folder=folder))
+        self.assertEqual(app.web_root, os.path.normpath(folder).replace(os.sep, "/"))
+        self.assertIn("HYB-12", found, web_dir)
+        self.assertEqual(found["HYB-12"]["severity"], "high")
+        self.assertIn("HYB-11", found, web_dir)
+        self.assertTrue(any("cdn.example.test" in i for i in found["HYB-11"]["items"]))
+
+    def test_usual_folders(self):
+        for name in ("www", "dist"):
+            with self.subTest(webDir=name):
+                self.assert_web_findings(name, name)
+                shutil.rmtree(os.path.join(self.tmp, "project"))
+
+    def test_other_folders_named_by_webdir(self):
+        for value, folder in (("web", "web"), ("out", "out"), ("app", "app"), ("dist/browser", "dist/browser"),
+                              ("./web/", "web"), ("dist\\browser", "dist/browser")):
+            with self.subTest(webDir=value):
+                self.assert_web_findings(value, folder)
+                shutil.rmtree(os.path.join(self.tmp, "project"))
+
+    def test_fail_on_high_exits_nonzero(self):
+        path = self.project("web", folder="web")
+        self.assertEqual(main(["scan", path, "--no-files", "--fail-on", "high"]), 2)
+
+    def test_webdir_beside_a_nested_config(self):
+        app, _, _, found = run(self.project("web", folder="frontend/web", config_dir="frontend"))
+        self.assertEqual(app.web_root, "frontend/web")
+        self.assertIn("HYB-12", found)
+
+    def test_clean_web_code(self):
+        _, _, _, found = run(self.project("web", self.CLEAN_PAGE, self.CLEAN_JS, folder="web"))
+        self.assertEqual(found, {})
+
+    def test_webdir_outside_the_project_is_not_followed(self):
+        for value in ("../outside", "web/../../outside", "/etc", "C:/outside"):
+            with self.subTest(webDir=value):
+                root = self.project(value, config_dir="inner")
+                outside = os.path.join(self.tmp, "project", "outside") if value != "/etc" else None
+                if outside:
+                    os.makedirs(os.path.join(outside, "assets"))
+                    with open(os.path.join(outside, "index.html"), "w") as handle:
+                        handle.write(self.WEAK_PAGE)
+                    with open(os.path.join(outside, "assets", "app.js"), "w") as handle:
+                        handle.write(self.WEAK_JS)
+                app = App(os.path.join(root, "inner"))
+                self.assertIsNone(app.web_root)
+                _, _, report, found = run(os.path.join(root, "inner"))
+                self.assertNotIn("HYB-12", found)
+                shutil.rmtree(os.path.join(self.tmp, "project"))
+
+    def test_no_web_root_says_web_checks_were_not_done(self):
+        _, _, report, found = run(self.project("web"))
+        self.assertNotIn("HYB-12", found)
+        self.assertTrue(any("HYB-09 to HYB-15" in n and "not read" in n for n in report.not_checked), report.not_checked)
+
+    def test_missing_webdir_folder_falls_back_to_usual_folders(self):
+        app, _, _, found = run(self.project("missing", folder="www"))
+        self.assertEqual(app.web_root, "www")
+        self.assertIn("HYB-12", found)
+
+
 @unittest.skipUnless(os.environ.get("HYBRIDAUDIT_LAB"), "set HYBRIDAUDIT_LAB to the folder with the built lab apps")
 class Lab(unittest.TestCase):
     def path(self, name):

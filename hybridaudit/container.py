@@ -80,6 +80,24 @@ OTHER_FRAMEWORKS = [
 ]
 
 
+def _web_dir(base, value):
+    """The folder a Capacitor webDir value points at, relative to the config's folder, or None when it is missing,
+    absolute, or leaves the scanned package or folder."""
+    if not isinstance(value, str):
+        return None
+    value = value.strip().replace("\\", "/")
+    if not value or value.startswith("/") or re.match(r"^[A-Za-z]:", value) or "\0" in value:
+        return None
+    if ".." in value.split("/"):
+        return None
+    path = posixpath.normpath(posixpath.join(base, value) if base else value)
+    if path == ".":
+        return ""
+    if path.startswith("../") or path == ".." or path.startswith("/"):
+        return None
+    return path
+
+
 class App:
     """What was found in the package. Every attribute is None or empty when the thing is absent."""
 
@@ -244,6 +262,17 @@ class App:
         self.web_root = None
         if cordova_js:
             self.web_root = posixpath.dirname(cordova_js)
+        if self.web_root is None:
+            # Capacitor's webDir names the folder with the built web code. It is read from every config copy, relative
+            # to that copy's folder, and never followed outside the scanned package or folder.
+            for config_name, config in self.capacitor_configs:
+                root = _web_dir(posixpath.dirname(config_name), config.get("webDir"))
+                if root is None:
+                    continue
+                prefix = (root + "/") if root else ""
+                if posixpath.join(root, "index.html") in names or any(n.startswith(prefix) for n in names):
+                    self.web_root = root
+                    break
         if self.web_root is None and self.capacitor_config_name:
             base = posixpath.dirname(self.capacitor_config_name)
             for folder in ("public", "www", "dist", "build"):
