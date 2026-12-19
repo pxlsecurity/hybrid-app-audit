@@ -187,6 +187,25 @@ class App:
     def _canonical_first(names, canonical):
         return [n for n in canonical if n in names] + [n for n in names if n not in canonical]
 
+    def _capacitor_marker(self):
+        """The file that shows this is a Capacitor app, or None."""
+        if self.kind == "folder" or self.platform not in ("android", "ios"):
+            if self.capacitor_config_name:
+                return self.capacitor_config_name
+            return self._shortest(r"(^|/)native-bridge\.js$") or self._shortest(r"(^|/)capacitor\.plugins\.json$")
+        configs = {name for name, _ in self.capacitor_configs}
+        if self.platform == "android":
+            places = ["assets/capacitor.config.json", "assets/capacitor.plugins.json", "assets/native-bridge.js",
+                      "assets/public/native-bridge.js"]
+        else:
+            base = self.app_dir + "/"
+            places = [base + "capacitor.config.json", base + "capacitor.plugins.json", base + "native-bridge.js",
+                      base + "public/native-bridge.js", base + "Frameworks/Capacitor.framework/native-bridge.js"]
+        for name in places:
+            if name in self.store.sizes and (not name.endswith("capacitor.config.json") or name in configs):
+                return name
+        return None
+
     def _xml(self, name):
         try:
             return axml.load(self.read(name))
@@ -282,9 +301,10 @@ class App:
         # Where the web code lives
         cordova_js = self._shortest(r"(^|/)(www|public)/cordova\.js$") or self._shortest(r"(^|/)cordova\.js$")
         self.web_root = web_dir_config = None
-        # Capacitor's webDir names the folder with the built web code. It is read from every config copy, relative
-        # to that copy's folder, and never followed outside the scanned package or folder.
-        for config_name, config in self.capacitor_configs:
+        # In a project folder Capacitor's webDir names the folder with the built web code. It is read from every config
+        # copy, relative to that copy's folder, and never followed outside the scanned folder. Built packages carry
+        # the web code in fixed places, so webDir is not used there.
+        for config_name, config in (self.capacitor_configs if self.kind == "folder" else []):
             root = _web_dir(posixpath.dirname(config_name), config.get("webDir"))
             if root is None:
                 continue
@@ -318,9 +338,11 @@ class App:
         prefix = (self.web_root + "/") if self.web_root else None
         self.web_files = list(names) if self.web_root == "" else [n for n in names if prefix and n.startswith(prefix)]
 
-        # Which framework
-        bridge = self._shortest(r"(^|/)native-bridge\.js$")
-        if self.capacitor_config is not None or bridge or self._shortest(r"(^|/)capacitor\.plugins\.json$"):
+        # Which framework. Inside a package only files where the Capacitor runtime loads them count: a stray
+        # capacitor.config.json or native-bridge.js elsewhere must not turn a Cordova app into a Capacitor one (and so
+        # switch off the Cordova checks). A project folder has no such locations, so any copy counts there.
+        self.capacitor_marker = self._capacitor_marker()
+        if self.capacitor_marker:
             self.framework = "Capacitor"
         elif cordova_js or self.cordova_config is not None:
             self.framework = "Cordova"

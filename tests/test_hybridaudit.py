@@ -649,6 +649,55 @@ class WildcardSuffix(Temp):
                 self.assertEqual(set(found), {"INFO-03"})
 
 
+class StrayCapacitorMarker(Temp):
+    """A Capacitor file outside the places the runtime loads must not switch off the Cordova checks."""
+    WEAK_XML = ('<widget xmlns="http://www.w3.org/ns/widgets"><content src="https://remote.example.test/app"/>'
+                '<allow-navigation href="*://*/*"/><access origin="*"/></widget>')
+    CLEAN_XML = '<widget xmlns="http://www.w3.org/ns/widgets"><content src="index.html"/></widget>'
+    STRAYS = ({"assets/docs/capacitor.config.json": "{}"}, {"capacitor.config.json": "{}"},
+              {"assets/www/vendor/native-bridge.js": "// bridge"}, {"assets/docs/capacitor.plugins.json": "[]"},
+              {"assets/docs/capacitor.config.json": json.dumps({"webDir": "clean"}),
+               "assets/docs/clean/index.html": "<html><head>%s</head></html>" % CSP})
+
+    def cordova(self, config, stray):
+        files = {"AndroidManifest.xml": MANIFEST % ('android:allowBackup="false"', ""),
+                 "res/xml/config.xml": config,
+                 "assets/www/index.html": PAGE % CSP,
+                 "assets/www/cordova.js": CORDOVA_JS % "14.0.1"}
+        files.update(stray)
+        return build(self.tmp, "stray.apk", files)
+
+    def test_stray_markers_keep_cordova_checks(self):
+        for stray in self.STRAYS:
+            with self.subTest(stray=sorted(stray)):
+                path = self.cordova(self.WEAK_XML, stray)
+                app, _, _, found = run(path)
+                self.assertEqual((app.framework, app.web_root), ("Cordova", "assets/www"))
+                for fid in ("HYB-01", "HYB-02", "HYB-03"):
+                    self.assertIn(fid, found, fid)
+                self.assertEqual(main(["scan", path, "--no-files", "--fail-on", "high"]), 2)
+
+    def test_clean_cordova_with_stray_marker(self):
+        _, _, _, found = run(self.cordova(self.CLEAN_XML, self.STRAYS[0]))
+        self.assertEqual(found, {})
+
+    def test_real_capacitor_apk_keeps_stock_config_xml_unchecked(self):
+        stock = ('<widget xmlns="http://www.w3.org/ns/widgets"><access origin="*"/>'
+                 '<allow-navigation href="*://*/*"/></widget>')
+        path = build(self.tmp, "cap.apk", {
+            "AndroidManifest.xml": MANIFEST % ('android:allowBackup="false"', ""),
+            "assets/capacitor.config.json": json.dumps({"appId": "t.cap", "server": {"androidScheme": "https"}}),
+            "assets/public/native-bridge.js": "// bridge",
+            "assets/public/cordova.js": CORDOVA_JS % "7.0.0",
+            "assets/public/index.html": "<html><head>%s</head></html>" % CSP,
+            "res/xml/config.xml": stock})
+        app, _, report, found = run(path)
+        self.assertEqual(app.framework, "Capacitor")
+        self.assertEqual(found, {})
+        self.assertTrue(any("res/xml/config.xml was not checked" in n and "assets/capacitor.config.json" in n
+                            for n in report.not_checked), report.not_checked)
+
+
 @unittest.skipUnless(os.environ.get("HYBRIDAUDIT_LAB"), "set HYBRIDAUDIT_LAB to the folder with the built lab apps")
 class Lab(unittest.TestCase):
     def path(self, name):

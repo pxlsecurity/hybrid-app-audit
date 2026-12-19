@@ -207,7 +207,11 @@ class Report:
 
 def _cordova(app, web, report):
     # Capacitor ships a stock config.xml for Cordova plugins; its allowlist entries are not enforced there.
-    if not app.cordova_configs or app.framework == "Capacitor":
+    if not app.cordova_configs:
+        return
+    if app.framework == "Capacitor":
+        report.not_checked.append("The allowlist in %s was not checked: %s shows this is a Capacitor app, where "
+                                  "Cordova's config.xml is not enforced." % (app.cordova_configs[0][0], app.capacitor_marker))
         return
     # Every copy is checked: a package may carry a clean decoy beside the file the platform really reads.
     for where, root in app.cordova_configs:

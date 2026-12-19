@@ -20,6 +20,12 @@
 - A navigation or access rule with a wildcard in front of a public suffix (`*.com`, `*.co.uk`, `https://*.com/*`)
   now counts as any host (HYB-01, HYB-03) instead of being listed as INFO-03. `*.example.com` is still only listed.
   Reported by musehunt15.
+- Inside an APK or IPA an app counts as Capacitor only when Capacitor's files are where the runtime loads them
+  (`assets/capacitor.config.json`, `assets/native-bridge.js` and so on, or inside the `.app` folder). Before, a stray
+  `capacitor.config.json`, `native-bridge.js` or `capacitor.plugins.json` anywhere in a Cordova package switched off
+  the Cordova checks and the weak `config.xml` gave no findings. `webDir` is now used only in project folders. When
+  the Cordova checks are skipped for a Capacitor app, "Not checked" names the file that showed it is Capacitor.
+  Reported by musehunt15.
 
 ## 1.1.0
 
