@@ -352,6 +352,108 @@ class Extraction(Temp):
         self.assertEqual(main(["scan", os.path.join(ROOT, "examples", "weak-app"), "--no-files", "--fail-on", "critical"]), 0)
 
 
+class DecoyConfig(Temp):
+    """A clean config at the package root must not hide the weak one the platform really reads."""
+    WEAK_CAP = {"appId": "test.cap", "server": {"url": "https://remote.example.test/app", "allowNavigation": ["*"]}}
+    CLEAN_CAP = {"appId": "test.cap", "server": {"androidScheme": "https"}}
+    WEAK_XML = ('<widget xmlns="http://www.w3.org/ns/widgets"><content src="https://remote.example.test/app"/>'
+                '<allow-navigation href="*"/></widget>')
+    CLEAN_XML = '<widget xmlns="http://www.w3.org/ns/widgets"><content src="index.html"/></widget>'
+
+    def capacitor(self, platform_config, root_config=None):
+        files = {"AndroidManifest.xml": MANIFEST % ('android:allowBackup="false"', ""),
+                 "assets/capacitor.config.json": json.dumps(platform_config),
+                 "assets/native-bridge.js": "// bridge",
+                 "assets/public/index.html": "<html><head>%s</head></html>" % CSP}
+        if root_config is not None:
+            files["capacitor.config.json"] = json.dumps(root_config)
+        return run(build(self.tmp, "decoy.apk", files))
+
+    def cordova(self, platform_config, root_config=None, extra=None):
+        files = {"AndroidManifest.xml": MANIFEST % ('android:allowBackup="false"', ""),
+                 "res/xml/config.xml": platform_config,
+                 "assets/www/index.html": PAGE % CSP,
+                 "assets/www/cordova.js": CORDOVA_JS % "14.0.1"}
+        if root_config is not None:
+            files["config.xml"] = root_config
+        files.update(extra or {})
+        return run(build(self.tmp, "decoy.apk", files))
+
+    def assert_weak(self, found, where):
+        for fid in ("HYB-01", "HYB-02"):
+            self.assertIn(fid, found, fid)
+            self.assertTrue(all(i.startswith(where + ":") for i in found[fid]["items"]), found[fid]["items"])
+            self.assertEqual(found[fid]["severity"], "high")
+
+    def test_capacitor_root_decoy_does_not_hide_platform_config(self):
+        app, _, report, found = self.capacitor(self.WEAK_CAP, self.CLEAN_CAP)
+        self.assertEqual(app.capacitor_config_name, "assets/capacitor.config.json")
+        self.assert_weak(found, "assets/capacitor.config.json")
+        self.assertTrue(any(k == "Capacitor config" and "capacitor.config.json, assets/" not in v
+                            and "2 copies" in v for k, v in report.facts))
+
+    def test_capacitor_weak_platform_config_alone(self):
+        _, _, _, found = self.capacitor(self.WEAK_CAP)
+        self.assert_weak(found, "assets/capacitor.config.json")
+
+    def test_capacitor_clean_in_both_places(self):
+        _, _, _, found = self.capacitor(self.CLEAN_CAP, self.CLEAN_CAP)
+        self.assertEqual(found, {})
+
+    def test_capacitor_ipa_root_decoy(self):
+        info = plistlib.dumps({"CFBundleIdentifier": "test.cap"}, fmt=plistlib.FMT_BINARY)
+        path = build(self.tmp, "decoy.ipa", {
+            "Payload/Shop.app/Info.plist": info,
+            "Payload/Shop.app/capacitor.config.json": json.dumps(self.WEAK_CAP),
+            "Payload/Shop.app/public/index.html": "<html><head>%s</head></html>" % CSP,
+            "capacitor.config.json": json.dumps(self.CLEAN_CAP)})
+        app, _, _, found = run(path)
+        self.assertEqual(app.capacitor_config_name, "Payload/Shop.app/capacitor.config.json")
+        self.assert_weak(found, "Payload/Shop.app/capacitor.config.json")
+
+    def test_cordova_root_decoy_does_not_hide_platform_config(self):
+        app, _, report, found = self.cordova(self.WEAK_XML, self.CLEAN_XML)
+        self.assertEqual(app.cordova_config_name, "res/xml/config.xml")
+        self.assert_weak(found, "res/xml/config.xml")
+        self.assertTrue(any(k == "Cordova config" and "2 copies" in v for k, v in report.facts))
+
+    def test_cordova_many_decoys_do_not_push_out_platform_config(self):
+        decoys = {"d%02d/config.xml" % i: self.CLEAN_XML for i in range(30)}
+        _, _, _, found = self.cordova(self.WEAK_XML, self.CLEAN_XML, decoys)
+        self.assert_weak(found, "res/xml/config.xml")
+
+    def test_cordova_weak_platform_config_alone(self):
+        _, _, _, found = self.cordova(self.WEAK_XML)
+        self.assert_weak(found, "res/xml/config.xml")
+
+    def test_cordova_clean_in_both_places(self):
+        _, _, _, found = self.cordova(self.CLEAN_XML, self.CLEAN_XML)
+        self.assertEqual(found, {})
+
+    def test_fail_on_high_exits_nonzero(self):
+        files = {"AndroidManifest.xml": MANIFEST % ('android:allowBackup="false"', ""),
+                 "assets/capacitor.config.json": json.dumps(self.WEAK_CAP),
+                 "capacitor.config.json": json.dumps(self.CLEAN_CAP),
+                 "assets/native-bridge.js": "// bridge",
+                 "assets/public/index.html": "<html><head>%s</head></html>" % CSP}
+        path = build(self.tmp, "decoy.apk", files)
+        self.assertEqual(main(["scan", path, "--no-files", "--fail-on", "high"]), 2)
+
+    def test_folder_still_prefers_root_config(self):
+        folder = os.path.join(self.tmp, "project")
+        os.makedirs(os.path.join(folder, "www"))
+        with open(os.path.join(folder, "capacitor.config.json"), "w") as handle:
+            json.dump(self.CLEAN_CAP, handle)
+        os.makedirs(os.path.join(folder, "android", "assets"))
+        with open(os.path.join(folder, "android", "assets", "capacitor.config.json"), "w") as handle:
+            json.dump(self.WEAK_CAP, handle)
+        with open(os.path.join(folder, "www", "index.html"), "w") as handle:
+            handle.write("<html><head>%s</head></html>" % CSP)
+        app, _, _, found = run(folder)
+        self.assertEqual(app.capacitor_config_name, "capacitor.config.json")
+        self.assertIn("HYB-02", found)                          # the generated copy is checked too
+
+
 @unittest.skipUnless(os.environ.get("HYBRIDAUDIT_LAB"), "set HYBRIDAUDIT_LAB to the folder with the built lab apps")
 class Lab(unittest.TestCase):
     def path(self, name):

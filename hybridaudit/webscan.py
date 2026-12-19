@@ -105,8 +105,8 @@ class WebScan:
         for name in app.names:
             if name.endswith("capacitor.plugins.json") and name not in app.web_files and app.size(name) < 1048576:
                 self._capacitor_plugins(app.text(name))
-        if app.capacitor_config:
-            for cls in app.capacitor_config.get("packageClassList") or []:
+        for _, config in app.capacitor_configs:
+            for cls in config.get("packageClassList") or []:
                 if isinstance(cls, str):
                     self.plugins.setdefault(cls, "")
 

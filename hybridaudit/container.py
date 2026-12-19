@@ -131,6 +131,22 @@ class App:
         hits = [n for n in self.names if re.search(pattern, n)]
         return min(hits, key=lambda n: (n.count("/"), len(n))) if hits else None
 
+    def _canonical(self, filename):
+        """Where the platform itself reads a config file inside a built package. In a project folder there is none:
+        the root copy is the source the platform copies are generated from, so the shortest path is used."""
+        if self.kind != "archive":
+            return []
+        paths = []
+        if self.app_dir:
+            paths.append(posixpath.join(self.app_dir, filename))         # iOS: inside the .app bundle
+        if self.manifest_name == "AndroidManifest.xml":
+            paths.append("res/xml/config.xml" if filename == "config.xml" else "assets/" + filename)
+        return [p for p in paths if p in self.store.sizes]
+
+    @staticmethod
+    def _canonical_first(names, canonical):
+        return [n for n in canonical if n in names] + [n for n in names if n not in canonical]
+
     def _xml(self, name):
         try:
             return axml.load(self.read(name))
@@ -180,34 +196,46 @@ class App:
             "android" if self.manifest is not None and not self.plist_name else \
             "ios" if self.plist_name and self.manifest is None else "project" if self.kind == "folder" else "unknown"
 
-        # XML resources: Cordova's config.xml and the network security configuration
-        self.cordova_config = self.cordova_config_name = None
+        # XML resources: Cordova's config.xml and the network security configuration. Every copy of config.xml is
+        # kept: a package can carry decoys, and the one the platform reads comes first (see _canonical_first).
         self.network_configs = []
         candidates = [n for n in names if re.search(r"(^|/)config\.xml$", n)]
         candidates.sort(key=lambda n: (n.count("/"), len(n)))
+        canonical = self._canonical("config.xml")
+        candidates = self._canonical_first(candidates, canonical)
         res_xml = [n for n in names if re.search(r"(^|/)res/xml[^/]*/[^/]+\.xml$", n) or re.match(r"res/[^/]+\.xml$", n)]
+        widgets = []
         for name in candidates[:20] + [n for n in res_xml if n not in candidates][:400]:
             if self.size(name) > 2 * 1024 * 1024:
                 continue
             root = self._xml(name)
             if root is None:
                 continue
-            if root.tag == "widget" and self.cordova_config is None:
-                self.cordova_config, self.cordova_config_name = root, name
+            if root.tag == "widget":
+                widgets.append((name, root))
             elif root.tag == "network-security-config":
                 self.network_configs.append((name, root))
+        self.cordova_configs = widgets
+        self.cordova_config, self.cordova_config_name = (widgets[0][1], widgets[0][0]) if widgets else (None, None)
 
-        # Capacitor
-        self.capacitor_config = self.capacitor_config_name = None
-        name = self._shortest(r"(^|/)capacitor\.config\.json$")
-        if name:
+        # Capacitor: every copy of capacitor.config.json is read, the one the platform loads first.
+        self.capacitor_configs = []
+        found = [n for n in names if re.search(r"(^|/)capacitor\.config\.json$", n)]
+        found.sort(key=lambda n: (n.count("/"), len(n)))
+        found = self._canonical_first(found, self._canonical("capacitor.config.json"))
+        for name in found[:20]:
             try:
                 value = json.loads(self.text(name, 4 * 1024 * 1024))
-                if isinstance(value, dict):
-                    self.capacitor_config, self.capacitor_config_name = value, name
             except ValueError:
-                self.notes.append("%s is not valid JSON; Capacitor settings were not checked." % name)
-        elif self._shortest(r"(^|/)capacitor\.config\.(ts|js|mjs)$"):
+                self.notes.append("%s is not valid JSON; Capacitor settings in it were not checked." % name)
+                continue
+            if isinstance(value, dict):
+                self.capacitor_configs.append((name, value))
+        if len(found) > 20:
+            self.notes.append("Only 20 of %d copies of capacitor.config.json were checked." % len(found))
+        self.capacitor_config, self.capacitor_config_name = (self.capacitor_configs[0][1], self.capacitor_configs[0][0]) \
+            if self.capacitor_configs else (None, None)
+        if not found and self._shortest(r"(^|/)capacitor\.config\.(ts|js|mjs)$"):
             self.notes.append("capacitor.config is a script here, not JSON. Scan the built app (APK or IPA), where "
                               "the settings are written out as capacitor.config.json.")
 

@@ -164,10 +164,20 @@ class Report:
 
 
 def _cordova(app, web, report):
-    root, where = app.cordova_config, app.cordova_config_name
     # Capacitor ships a stock config.xml for Cordova plugins; its allowlist entries are not enforced there.
-    if root is None or app.framework == "Capacitor":
+    if not app.cordova_configs or app.framework == "Capacitor":
         return
+    # Every copy is checked: a package may carry a clean decoy beside the file the platform really reads.
+    for where, root in app.cordova_configs:
+        _cordova_config(app, root, where, report)
+    version = _version_tuple(web.cordova_version)
+    platform = web.cordova_platform or (app.platform if app.platform in ("android", "ios", "windows") else "")
+    if version and platform == "android" and version < (10,):
+        report.add("HYB-08", "cordova.js", "cordova-android %s serves the app from file:// (10.0 and newer use "
+                                           "https://localhost)" % web.cordova_version)
+
+
+def _cordova_config(app, root, where, report):
     if app.platform == "windows":
         # Windows enforces the content rules in AppxManifest.xml, which Cordova writes from config.xml and where it
         # drops entries Windows does not accept. The manifest is checked instead.
@@ -209,17 +219,15 @@ def _cordova(app, web, report):
                    % (prefs.get("hostname") or "localhost"))
     for href in allowed:
         report.add("INFO-03", where, "WebView may open %s" % href)
-    version = _version_tuple(web.cordova_version)
-    platform = web.cordova_platform or (app.platform if app.platform in ("android", "ios", "windows") else "")
-    if version and platform == "android" and version < (10,):
-        report.add("HYB-08", "cordova.js", "cordova-android %s serves the app from file:// (10.0 and newer use "
-                                           "https://localhost)" % web.cordova_version)
 
 
 def _capacitor(app, report):
-    config, where = app.capacitor_config, app.capacitor_config_name
-    if config is None:
-        return
+    # Every copy is checked: a package may carry a clean decoy beside the file the platform really reads.
+    for where, config in app.capacitor_configs:
+        _capacitor_config(app, config, where, report)
+
+
+def _capacitor_config(app, config, where, report):
     server = config.get("server") if isinstance(config.get("server"), dict) else {}
     sides = [("android", config.get("android"))] if app.platform == "android" else \
         [("ios", config.get("ios"))] if app.platform == "ios" else [("android", config.get("android")), ("ios", config.get("ios"))]
@@ -488,6 +496,10 @@ def analyze(app, web):
         report.facts.append(("Web code", "%s/ (%d files read, %.1f MB)" % (app.web_root or ".", web.files_read, web.bytes_read / 1048576)))
     if web.plugins:
         report.facts.append(("Plugins", str(len(web.plugins))))
+    for label, copies in (("Capacitor config", app.capacitor_configs),
+                          ("Cordova config", app.cordova_configs if app.framework != "Capacitor" else [])):
+        if len(copies) > 1:
+            report.facts.append((label, "%d copies, all checked: %s" % (len(copies), ", ".join(n for n, _ in copies))))
     report.not_checked += list(app.notes)
     if app.framework is None:
         report.not_checked.append(

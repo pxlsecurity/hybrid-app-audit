@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Every copy of `capacitor.config.json` and Cordova's `config.xml` is now checked, and inside a package the file the
+  platform reads comes first (`assets/capacitor.config.json` and `res/xml/config.xml` on Android, the copies inside
+  the `.app` folder on iOS). Before, a clean copy at the package root was read instead and the real settings were
+  never checked. When there is more than one copy the report lists them. Reported by musehunt15.
+
 ## 1.1.0
 
 - Windows packages: `.msix` and `.appx` files, their bundles (`.msixbundle`, `.appxbundle`, `.msixupload`), unpacked
